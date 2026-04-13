@@ -1,0 +1,86 @@
+# .gitea/workflows/action.yml
+
+name: Talos on Proxmox
+
+on:
+  push:
+    branches: [main, master, k0s, k0s-gitea, k0s-gitea-docker-ubuntu-with-packages]
+  workflow_dispatch:
+
+
+defaults:
+  run:
+    shell: bash
+    working-directory: .
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest-custom
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup common environment
+        run: |
+          mkdir -p ~/.ssh .gitea/artifacts
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H pve.lan >> ~/.ssh/known_hosts 2>/dev/null || true
+          ansible-galaxy collection install community.hashi_vault
+          ansible-galaxy collection install community.proxmox --force
+
+      
+      - name: Validate
+        run: |
+          ansible-lint playbooks/
+          ansible-playbook --syntax-check -i inventory/hosts playbooks/create-vm.yml
+          ansible-playbook --syntax-check -i inventory/hosts playbooks/get-talosctl.yml
+          ansible-playbook --syntax-check -i inventory/hosts playbooks/configure-talos.yml
+          ansible-playbook --syntax-check -i inventory/hosts playbooks/kubernetes-provision.yml
+          
+
+      - name: Run create-vm playbook
+        run: ansible-playbook -i inventory/hosts playbooks/create-vm.yml -e "api_token_secret=${{ secrets.API_TOKEN_SECRET }}"
+        
+      - name: Run get-talosctl playbook
+        run: ansible-playbook -i inventory/hosts playbooks/get-talosctl.yml
+      
+      - name: Run configure-talos playbook
+        run: ansible-playbook -i inventory/hosts playbooks/configure-talos.yml
+
+      - name: Run kubernetes-provision playbook
+        run: ansible-playbook -i inventory/hosts playbooks/kubernetes-provision.yml
+
+      
+      - name: Commit Talos config if changed
+        run: |
+          git config --global user.email "ci@gitea.lan"
+          git config --global user.name "gitea-ci"
+
+          BRANCH="talos-auto-update"
+
+          git checkout -b $BRANCH || git checkout $BRANCH
+
+          git add K8s/talos/cluster/
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          
+          sleep 36000
+
+          git commit -m "Auto-generate Talos config"
+          git push http://${{ secrets.TOKEN_GITEA }}@gitea.lan:3000/piotr.bartosik/talos-proxmox.git $BRANCH
+
+      - name: Create Merge Request
+        run: |
+          curl -X POST "http:gitea.lan:3000/api/v1/repos/piotr.bartosik/talos-proxmox/pulls" \
+            -H "Authorization: token ${{ secrets.TOKEN_GITEA }}" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "title": "Auto-generated Talos config",
+              "head": "talos-auto-update",
+              "base": "main",
+              "body": "Generated automatically by CI"
+            }'

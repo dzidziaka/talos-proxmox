@@ -1,0 +1,62 @@
+---
+- name: Get talosctl, kubetcl, Helm, k9s
+  hosts: localhost
+  become: true
+#  become_method: community.general.doas
+
+  tasks:
+
+    - name: Install talosctl
+      ansible.builtin.get_url:
+        url: https://github.com/siderolabs/talos/releases/latest/download/talosctl-linux-amd64
+        dest: /usr/local/bin/talosctl
+        mode: '0755'
+      changed_when: false
+
+    - name: Add Ip gitea to hosts
+      ansible.builtin.shell: |
+        echo "192.168.3.181 gitea.lan" >> /etc/hosts
+      changed_when: false
+
+    - name: Install kubectl
+      ansible.builtin.get_url:
+        url: https://dl.k8s.io/release/v1.29.0/bin/linux/amd64/kubectl
+        dest: /usr/local/bin/kubectl
+        mode: '0755'
+      changed_when: false
+
+    - name: Get Helm
+      ansible.builtin.get_url:
+        url: https://get.helm.sh/helm-v3.20.2-linux-amd64.tar.gz
+        dest: /tmp/helm-v3.20.2-linux-amd64.tar.gz
+        mode: '0644'
+      changed_when: false
+
+    - name: Untar Helm
+      ansible.builtin.unarchive:
+        src: /tmp/helm-v3.20.2-linux-amd64.tar.gz
+        dest: /tmp
+
+    - name: Move Helm binary
+      ansible.builtin.copy:
+        src: /tmp/linux-amd64/helm
+        dest: /usr/local/bin/helm
+        mode: '0755'
+
+    - name: Get k9s
+      ansible.builtin.get_url:
+        url: https://github.com/derailed/k9s/releases/latest/download/k9s_Linux_amd64.tar.gz
+        dest: /tmp/k9s_Linux_amd64.tar.gz
+        mode: '0644'
+      changed_when: false
+
+    - name: Untar k9s
+      ansible.builtin.unarchive:
+        src: /tmp/k9s_Linux_amd64.tar.gz
+        dest: /tmp
+
+    - name: Move k9s binary
+      ansible.builtin.copy:
+        src: /tmp/k9s
+        dest: /usr/local/bin/k9s
+        mode: '0755'

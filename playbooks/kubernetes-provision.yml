@@ -1,0 +1,63 @@
+---
+- name: Kubernetes provision
+  hosts: localhost
+
+  vars:
+    kubeconfig: "{{ lookup('env','PWD') }}/K8s/talos/cluster/kubeconfig"
+
+  tasks:
+    # --------------------------------------------------
+    # Namespace (idempotent)
+    # --------------------------------------------------
+    - name: Check if argocd namespace exists
+      ansible.builtin.command: kubectl get namespace argocd
+      environment:
+        KUBECONFIG: "{{ kubeconfig }}"
+      register: ns_check
+      failed_when: false
+      changed_when: false
+
+    - name: Create argocd namespace
+      ansible.builtin.command: kubectl create namespace argocd
+      environment:
+        KUBECONFIG: "{{ kubeconfig }}"
+      when: ns_check.rc != 0
+      changed_when: true
+
+    # --------------------------------------------------
+    # Argo CD
+    # --------------------------------------------------
+    - name: Install Argo CD
+      ansible.builtin.command: >
+        kubectl apply -n argocd --server-side
+        -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+      environment:
+        KUBECONFIG: "{{ kubeconfig }}"
+      changed_when: false
+
+    # --------------------------------------------------
+    # Traefik
+    # --------------------------------------------------
+    - name: Add Traefik repo
+      ansible.builtin.command: helm repo add traefik https://traefik.github.io/charts
+      changed_when: false
+
+    - name: Update Helm repo
+      ansible.builtin.command: helm repo update
+      changed_when: false
+
+    - name: Install Traefik
+      ansible.builtin.command: >
+        helm upgrade --install traefik traefik/traefik
+        --namespace traefik
+        --create-namespace
+        --kubeconfig {{ kubeconfig }}
+      changed_when: false
+
+    - name: Expose Traefik
+      ansible.builtin.command: >
+        kubectl patch svc traefik -n traefik
+        -p '{"spec": {"type": "NodePort"}}'
+      environment:
+        KUBECONFIG: "{{ kubeconfig }}"
+      changed_when: false

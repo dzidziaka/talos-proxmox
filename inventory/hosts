@@ -1,0 +1,2 @@
+[pve]
+pve.lan ansible_user=root

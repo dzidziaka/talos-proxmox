@@ -1,0 +1,126 @@
+---
+- name: Configure Talos Cluster (Idempotent + GitOps)
+  hosts: localhost
+
+
+  vars:
+    talos_output_dir: "{{ playbook_dir }}/../K8s/talos/cluster"
+    gateway: 192.168.3.1
+    nameservers:
+      - 192.168.3.1
+      - 1.1.1.1
+    disk: /dev/vda
+
+    nodes:
+      - name: talos-cp1
+        ip: 192.168.3.50
+        role: controlplane
+
+      - name: talos-w1
+        ip: 192.168.3.51
+        role: worker
+
+      - name: talos-w2
+        ip: 192.168.3.52
+        role: worker
+
+      - name: talos-w3
+        ip: 192.168.3.53
+        role: worker
+
+    controlplane_ip: "{{ (nodes | selectattr('role','equalto','controlplane') | first).ip }}"
+
+  tasks:
+
+    - name: Wait for Talos is booted on VM
+      ansible.builtin.wait_for:
+        host: "{{ node.ip }}"
+        port: 50000
+        timeout: 180
+      loop: "{{ nodes }}"
+      loop_control:
+        loop_var: node
+
+
+    - name: Ensure Talos config directory exists
+      ansible.builtin.file:
+        path: "{{ talos_output_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Check if Talos config already exists
+      ansible.builtin.stat:
+        path: "{{ talos_output_dir }}/controlplane.yaml"
+      register: talos_config
+
+
+    # ✅ Generate ONLY once
+    - name: Generate Talos configs (only if missing)
+      ansible.builtin.command: >
+        talosctl gen config talos-cluster https://{{ controlplane_ip }}:6443
+        --output-dir {{ talos_output_dir }}
+      args:
+        chdir: "{{ talos_output_dir }}"
+      when: not talos_config.stat.exists
+      changed_when: false
+
+    # --------------------------------------------------
+    # Apply config per node
+    # --------------------------------------------------
+    - name: Apply Talos config per node
+      ansible.builtin.shell: |
+        talosctl apply-config \
+          --insecure \
+          --nodes {{ node.ip }} \
+          --file {{ talos_output_dir }}/{{ node.role }}.yaml \
+          --config-patch '
+        machine:
+          install:
+            disk: {{ disk }}
+          network:
+            interfaces:
+              - interface: ens18
+                addresses:
+                  - {{ node.ip }}/24
+                routes:
+                  - network: 0.0.0.0/0
+                    gateway: {{ gateway }}
+            nameservers:
+        {% for ns in nameservers %}
+              - {{ ns }}
+        {% endfor %}
+        '
+      loop: "{{ nodes }}"
+      loop_control:
+        loop_var: node
+      when: not talos_config.stat.exists
+      changed_when: false
+
+    - name: Wait for Talos API
+      ansible.builtin.wait_for:
+        host: "{{ controlplane_ip }}"
+        port: 50000
+        timeout: 180
+      when: not talos_config.stat.exists
+
+    - name: Bootstrap control plane (only once)
+      ansible.builtin.shell: |
+        export TALOSCONFIG={{ talos_output_dir }}/talosconfig
+        talosctl config endpoint {{ controlplane_ip }}
+        talosctl config node {{ controlplane_ip }}
+        talosctl bootstrap
+      when: not talos_config.stat.exists
+      changed_when: false
+
+    - name: Wait for Kubernetes API
+      ansible.builtin.wait_for:
+        host: "{{ controlplane_ip }}"
+        port: 6443
+        timeout: 300
+      when: not talos_config.stat.exists
+
+    - name: Get kubeconfig
+      ansible.builtin.shell: |
+        export TALOSCONFIG={{ talos_output_dir }}/talosconfig
+        talosctl kubeconfig {{ talos_output_dir }}/kubeconfig
+      changed_when: false
