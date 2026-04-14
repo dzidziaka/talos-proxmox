@@ -67,8 +67,6 @@ jobs:
             echo "No changes to commit"
             exit 0
           fi
-          
-          sleep 36000
 
           git commit -m "Auto-generate Talos config"
           git push http://${{ secrets.TOKEN_GITEA }}@gitea.lan:3000/piotr.bartosik/talos-proxmox.git $BRANCH
